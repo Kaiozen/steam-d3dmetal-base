@@ -1,1 +1,0 @@
-This repository and base bottle are Steam-only. No game is included.

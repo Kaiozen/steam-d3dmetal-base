@@ -1,0 +1,234 @@
+name: Build macOS app
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate source tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n Scripts/setup-bottle.sh
+          bash -n Scripts/uninstall.sh
+          bash -n Scripts/diagnostics.sh
+          bash -n Scripts/add-game.sh
+          bash -n Scripts/gather-report.sh
+          bash -n Install.command
+          expected=909cdb681583542e4def4f6650fa3af6ff0ce079045e967faab2ad712995eaf9
+          actual="$(sha256sum Resources/r6/dxgi.dll | awk '{print $1}')"
+          [[ "$actual" == "$expected" ]]
+
+  windows-binaries:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MinGW
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+      - name: Build Windows helpers
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/windows
+
+          x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -shared -static-libgcc \
+            Sources/PerfMon/pdhshim.c Sources/PerfMon/pdhshim.def \
+            -ldxgi -ldxguid -o build/windows/pdh.dll
+
+          x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -municode -mwindows \
+            Sources/Portable/SteamPerfMonPortable.c \
+            -o 'build/windows/portable-bootstrap.exe'
+
+          x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -municode \
+            Sources/Polish/polish_sources.c -lole32 -lshell32 -luuid \
+            -o build/windows/polish-sources.exe
+
+          x86_64-w64-mingw32-gcc -O2 -Wall -Wextra \
+            Sources/Tools/dxgi_identity_probe.c -ldxgi -ldxguid \
+            -o build/windows/dxgi-identity-probe.exe
+
+          x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -municode -mwindows \
+            Sources/WindowFix/UniversalGameWindowFix.c \
+            -o build/windows/UniversalGameWindowFix.exe -luser32 -lkernel32
+
+          strings -el build/windows/portable-bootstrap.exe | grep -F -- '-no-dwrite'
+          file build/windows/*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-binaries
+          path: build/windows
+
+  macos-app:
+    needs: windows-binaries
+    runs-on: macos-15
+    env:
+      MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+      NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+      NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-binaries
+          path: build/windows
+
+      - name: Build native helpers
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/native
+          xcrun clang -arch arm64 -mmacosx-version-min=13.0 -O2 -Wall -Wextra \
+            Sources/PerfMon/telemetry.c \
+            -framework IOKit -framework CoreFoundation \
+            -o build/native/telemetry-helper
+          xcrun clang -arch arm64 -mmacosx-version-min=13.0 -O2 -Wall -Wextra -fobjc-arc \
+            Sources/PerfMon/gpu_budget_probe.m \
+            -framework Foundation -framework Metal \
+            -o build/native/gpu-budget-probe
+
+      - name: Build SwiftUI app
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP='dist/Steam D3DMetal Setup.app'
+          RES="$APP/Contents/Resources"
+          mkdir -p "$APP/Contents/MacOS" "$RES/bin"
+          cp Sources/App/Info.plist "$APP/Contents/Info.plist"
+
+          xcrun swiftc -parse-as-library -O \
+            -target arm64-apple-macos13.0 \
+            -framework SwiftUI -framework AppKit -framework Foundation \
+            Sources/App/KaiozenSteamD3DMetalSetup.swift \
+            -o "$APP/Contents/MacOS/Steam D3DMetal Setup"
+
+          cp Scripts/setup-bottle.sh "$RES/setup-bottle.sh"
+          cp Scripts/uninstall.sh "$RES/uninstall.sh"
+          cp Scripts/gather-report.sh "$RES/gather-report.sh"
+          cp build/windows/pdh.dll "$RES/bin/pdh.dll"
+          cp build/windows/portable-bootstrap.exe "$RES/bin/portable-bootstrap.exe"
+          cp build/windows/polish-sources.exe "$RES/bin/polish-sources.exe"
+          cp build/windows/dxgi-identity-probe.exe "$RES/bin/dxgi-identity-probe.exe"
+          cp build/windows/UniversalGameWindowFix.exe "$RES/bin/UniversalGameWindowFix.exe"
+          cp build/native/telemetry-helper "$RES/bin/telemetry-helper"
+          cp build/native/gpu-budget-probe "$RES/bin/gpu-budget-probe"
+          cp Resources/r6/dxgi.dll "$RES/bin/r6-dxgi.dll"
+
+          chmod +x "$RES/setup-bottle.sh" "$RES/uninstall.sh" "$RES/gather-report.sh" \
+            "$RES/bin/telemetry-helper" "$RES/bin/gpu-budget-probe"
+
+          expected=909cdb681583542e4def4f6650fa3af6ff0ce079045e967faab2ad712995eaf9
+          actual="$(shasum -a 256 "$RES/bin/r6-dxgi.dll" | awk '{print $1}')"
+          [[ "$actual" == "$expected" ]]
+
+      - name: Sign app
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP='dist/Steam D3DMetal Setup.app'
+          if [[ -n "${MACOS_CERTIFICATE:-}" && -n "${MACOS_SIGNING_IDENTITY:-}" ]]; then
+            KEYCHAIN="$RUNNER_TEMP/kaiozen-signing.keychain-db"
+            CERT="$RUNNER_TEMP/certificate.p12"
+            echo "$MACOS_CERTIFICATE" | base64 --decode > "$CERT"
+            security create-keychain -p actions "$KEYCHAIN"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN"
+            security unlock-keychain -p actions "$KEYCHAIN"
+            security import "$CERT" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+            security list-keychain -d user -s "$KEYCHAIN" login.keychain-db
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k actions "$KEYCHAIN"
+            codesign --force --deep --options runtime --timestamp \
+              --sign "$MACOS_SIGNING_IDENTITY" "$APP"
+          else
+            echo "No Developer ID certificate configured. Creating an ad-hoc signed test build."
+            codesign --force --deep --sign - "$APP"
+          fi
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+      - name: Notarize when credentials are configured
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP='dist/Steam D3DMetal Setup.app'
+          if [[ -n "${NOTARY_APPLE_ID:-}" && -n "${NOTARY_PASSWORD:-}" && -n "${APPLE_TEAM_ID:-}" && -n "${MACOS_SIGNING_IDENTITY:-}" ]]; then
+            ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/notary.zip"
+            xcrun notarytool submit "$RUNNER_TEMP/notary.zip" \
+              --apple-id "$NOTARY_APPLE_ID" \
+              --password "$NOTARY_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID" \
+              --wait
+            xcrun stapler staple "$APP"
+            xcrun stapler validate "$APP"
+          else
+            echo "Notarization secrets are not configured; skipping notarization."
+          fi
+
+      - name: Package release
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/command-line/Resources/bin dist/command-line/Scripts
+          cp Install.command README.md LICENSE THIRD_PARTY_NOTICES.md dist/command-line/
+          cp Scripts/setup-bottle.sh Scripts/uninstall.sh Scripts/diagnostics.sh Scripts/gather-report.sh dist/command-line/Scripts/
+          cp build/windows/pdh.dll dist/command-line/Resources/bin/pdh.dll
+          cp build/windows/portable-bootstrap.exe dist/command-line/Resources/bin/portable-bootstrap.exe
+          cp build/windows/polish-sources.exe dist/command-line/Resources/bin/polish-sources.exe
+          cp build/windows/dxgi-identity-probe.exe dist/command-line/Resources/bin/dxgi-identity-probe.exe
+          cp build/windows/UniversalGameWindowFix.exe dist/command-line/Resources/bin/UniversalGameWindowFix.exe
+          cp build/native/telemetry-helper dist/command-line/Resources/bin/telemetry-helper
+          cp build/native/gpu-budget-probe dist/command-line/Resources/bin/gpu-budget-probe
+          cp Resources/r6/dxgi.dll dist/command-line/Resources/bin/r6-dxgi.dll
+          chmod +x dist/command-line/Install.command dist/command-line/Scripts/*.sh \
+            dist/command-line/Resources/bin/telemetry-helper dist/command-line/Resources/bin/gpu-budget-probe
+
+          (cd dist && ditto -c -k --sequesterRsrc --keepParent 'Steam D3DMetal Setup.app' 'Steam-D3DMetal-Setup-macOS.zip')
+          (cd dist/command-line && zip -qry ../Steam-D3DMetal-Command-Line.zip .)
+          shasum -a 256 dist/*.zip > dist/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-release
+          path: |
+            dist/Steam-D3DMetal-Setup-macOS.zip
+            dist/Steam-D3DMetal-Command-Line.zip
+            dist/SHA256SUMS.txt
+
+      - name: Require signed and notarized build for tagged releases
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in \
+            MACOS_CERTIFICATE \
+            MACOS_CERTIFICATE_PASSWORD \
+            MACOS_SIGNING_IDENTITY \
+            NOTARY_APPLE_ID \
+            NOTARY_PASSWORD \
+            APPLE_TEAM_ID
+          do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::$name is not configured. Tagged public releases must be Developer ID signed and notarized."
+              missing=1
+            fi
+          done
+          [[ "$missing" == 0 ]]
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" dist/*.zip dist/SHA256SUMS.txt --generate-notes

@@ -1,84 +1,160 @@
-# Steam D3DMetal Base for CrossOver Preview
+# Steam D3DMetal Setup
 
-This project packages the Steam-only CrossOver setup I use on Apple Silicon.
-There are no games in the base bottle. Install whatever game you want after the Steam base is working.
+A native macOS app that fixes a Steam bottle in CrossOver with D3DMetal.
 
-The goal is simple: start with CrossOver Preview, end with a clean Steam bottle that keeps the fixes and performance-monitor compatibility inside the bottle so the setup can be duplicated safely.
+The normal path is three steps:
 
-## What the finished bottle contains
+1. Open **Steam D3DMetal Setup**.
+2. Pick the Steam bottle.
+3. Click **Fix Steam**.
 
-- Steam
+The app checks the CrossOver copy first, saves a backup, applies the patch, tests the D3DMetal path again, and rolls back if the final test does not match the first one.
+
+## What it fixes
+
+- Steam Shift+Tab overlay can use the frozen R6 D3DMetal bridge.
+- Friends, chat, and game invites use the same Steam overlay path.
+- Steam performance text is readable.
+- Steam's Full Details view can show CPU, GPU, GPU memory, and RAM data.
+- GPU memory is measured from the Mac's own Metal working-set budget.
+- The DXGI rule is bottle-wide, so new games installed in the same Steam bottle inherit it automatically.
+- The Steam launcher is bottle-local, so a copied bottle does not depend on the old bottle name or Mac username.
+- Windowed games can get normal macOS resize and green-button behavior when the game allows it.
+- CrossOver is cleaned down to one normal Steam launcher.
+- Original files and settings are backed up before the patch changes them.
+
+The patch does **not** replace Wine, replace D3DMetal, install another graphics backend, or modify Valve's Steam DLLs.
+
+## CrossOver support
+
+### Fully tested
+
+- CrossOver Preview `20260717`
+- build `27.0.0.40734`
+- Wine `11.12`
+- Apple Silicon
 - D3DMetal
-- the R6 DXGI compatibility layer
-- Steam overlay text rendering fix (`-no-dwrite`)
-- PerfMonCompat R1.7.1
-- bottle-local telemetry helper
-- portable Steam bootstrap
-- clean Steam launcher in CrossOver
 
-It does **not** include any game.
+### Current normal CrossOver
 
-## Why this exists
+The current stable Mac release on August 22, 2026 is CrossOver `26.3.0`. The app accepts CrossOver 26.3.0 and newer **only when** the required D3DMetal x86-64 files are present. It then runs a before-and-after DXGI adapter test. If the test fails, the app restores the bottle automatically.
 
-Steam itself runs under CrossOver, but a few pieces of the Windows Steam experience are rough around the edges on this setup. This project keeps the working fixes together so the result behaves like a reusable Steam base instead of a pile of one-off Terminal commands.
+CodeWeavers changelog: https://www.codeweavers.com/crossover/changelog
 
-## Current install pipeline
+### Newer CrossOver Preview builds
 
-The known-good setup is built in three stages:
+Preview builds dated `20260717` or newer can be checked automatically. The app does not trust a version number by itself. It requires:
 
-1. **PerfMonCompat R1.7.1** adds the app-local PDH compatibility shim and Apple GPU telemetry used by Steam's performance monitor.
-2. **Portable Lock R1** moves startup into the bottle so the bottle no longer depends on an external launcher app or a hard-coded bottle path.
-3. **Portable Polish R3** cleans the actual Windows shortcut sources so CrossOver presents one normal Steam launcher.
+- D3DMetal framework present
+- x86-64 D3DMetal `dxgi.dll` present
+- 64-bit Steam bottle DXGI
+- working D3DMetal adapter test before patching
+- the same adapter test after R6 is installed
 
-The known-good payloads are in [`payload/`](payload/).
+If any check fails, the patch stops. If the patch had already started, the old bottle settings are restored.
 
-## Finished user experience
+Some ARM64 CrossOver Preview builds released after July 2026 do not contain D3DMetal. Those builds are blocked by design. When CodeWeavers adds the required D3DMetal path, the same compatibility checks can allow it without hard-coding a new build number.
 
-The bottle should show one normal **Steam** launcher.
+## If a future CrossOver update breaks the patch
 
-Clicking it starts the bottle-local bootstrap, which starts the telemetry helper and launches Steam with the required `-no-dwrite` flag. The user does not need Terminal for normal use after installation.
+Click **Make a Help Report**.
 
-## Games
+The app makes a small ZIP on the Desktop, opens Finder, and opens a GitHub issue page. Drag the ZIP into the issue and click **Submit new issue**.
 
-This repository intentionally does not ship a game.
+The report collects only patch and compatibility information. It does not collect:
 
-Once Steam is working, install games through Steam normally. Game-specific fixes should live in separate bottles or be layered on top of a duplicate of this Steam base.
+- Steam login files
+- Steam userdata
+- Steam browser cache
+- screenshots
+- game files
 
-## Launcher UI
+Support issues go here:
+https://github.com/Kaiozen/steam-d3dmetal-base/issues
 
-`launcher-ui/` contains a SwiftUI macOS front-end scaffold for turning the install flow into a guided app.
+## No Steam bottle yet?
 
-The design uses native macOS controls, sidebar navigation, switches, progress states, and restrained animation. It also includes a placeholder hero-image slot. No copyrighted Zenless Zone Zero artwork is bundled in the repository.
+Click **Install Steam**. The app downloads the official Windows Steam installer from Valve and opens it with the selected CrossOver copy. Finish the normal Steam setup, then return to the app and click **Fix Steam**.
 
-## Testing before a public release
+Steam itself is not included in this repository.
 
-Do not call a build public-ready until it passes all of these:
+## What gets changed
 
-- fresh CrossOver Preview install
-- fresh Steam bottle
-- all three setup stages complete without manual file edits
-- Steam opens from the normal CrossOver launcher
-- Steam starts with `-no-dwrite`
-- overlay text is readable
-- CPU / GPU / RAM performance-monitor values appear in a game that exposes the Steam overlay
-- the bottle can be duplicated and the duplicate still works
-- the bottle contains no game files before export
+The main graphics path becomes:
 
-See [`docs/TESTING.md`](docs/TESTING.md) for the checklist.
+```text
+Steam / game
+    ↓
+bottle-wide dxgi = native,builtin
+    ↓
+R6 system32 dxgi.dll
+    ↓
+dxgi_d3dmetal_real.dll
+    ↓
+CrossOver D3DMetal
+    ↓
+Metal
+```
 
-## Exporting the working bottle
+Steam starts through the bottle-local helper:
 
-CrossOver can export a bottle as a `.cxarchive` from the **Bottle** menu. That is useful for your own backup or moving the bottle to another Mac.
+```text
+Steam icon
+    ↓
+Steam D3DMetal PerfMon.exe
+    ↓
+telemetry-helper-portable
+    ↓
+steam.exe -no-dwrite
+```
 
-For a public release, be careful with a bottle archive because a bottle can contain application data and saved user data. Log out of Steam and inspect the bottle before sharing an archive.
+The frozen R6 binary must have SHA-256:
 
-## Repo layout
+```text
+909cdb681583542e4def4f6650fa3af6ff0ce079045e967faab2ad712995eaf9
+```
 
-- `payload/` known-good installer stages
-- `launcher-ui/` SwiftUI launcher source
-- `docs/` installation and test notes
-- `scripts/` helper wrappers
+## Safety
 
-## Status
+Before the first patch, the app saves the files and settings it is about to change under:
 
-The Steam-only bottle setup is proven on the original machine. The public installer still needs a clean-machine test before I would call it foolproof for strangers.
+```text
+<Bottle>/.KaiozenSteamD3DMetal/backup
+```
+
+If a patch step fails, the setup script rolls back automatically.
+
+Advanced also has **Restore Old Settings** for a manual restore later.
+
+## For people who do not want technical setup
+
+Release users do not need Homebrew, MinGW, Python, Xcode, or Terminal. GitHub Actions builds the helper files and packs them inside the app.
+
+## Building and releases
+
+The repository includes:
+
+- native SwiftUI setup app
+- frozen R6 source and binary
+- PerfMon PDH shim
+- IOKit telemetry helper
+- Metal GPU-budget probe
+- bottle-local Steam bootstrap
+- shortcut cleaner
+- universal macOS window helper
+- safe patch / rollback scripts
+- help-report generator
+- GitHub compatibility-report template
+- GitHub Actions release workflow
+
+Tagged public releases are set up to require Developer ID signing and Apple notarization credentials. See [`docs/RELEASING.md`](docs/RELEASING.md).
+
+## Design
+
+The app uses native SwiftUI controls, system text, one main action at a time, short plain-language instructions, progressive disclosure for technical details, VoiceOver labels, keyboard default actions, system light/dark appearance, and Reduce Motion support.
+
+The design follows established Apple accessibility and human-interface guidance. The project does not claim that it ran its own human-subject usability study. See [`docs/DESIGN.md`](docs/DESIGN.md).
+
+## License
+
+Kaiozen code is MIT licensed. CrossOver, D3DMetal, and Steam are separate products and are not redistributed by this project. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
