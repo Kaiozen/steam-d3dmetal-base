@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import Foundation
 
-private let appVersion = "1.3.0"
+private let appVersion = "1.3.4"
 private let testedPreviewVersion = "20260717"
 private let testedCrossOverBuild = "27.0.0.40734"
 private let firstSupportedStableVersion = "26.3.0"

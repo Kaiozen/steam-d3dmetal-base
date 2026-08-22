@@ -10,6 +10,20 @@ The normal path is three steps:
 
 The app checks CrossOver first, saves a backup, and installs the complete bottle-local fix. It no longer runs an external Wine/DXGI probe during setup, so the patch cannot sit forever at an adapter-reading step.
 
+## Requirements
+
+For the normal user, setup is deliberately small:
+
+- **Apple Silicon Mac**
+- **CrossOver Preview or CrossOver**
+- **Windows 11 bottle**
+- **D3DMetal enabled for that bottle**
+- **Steam installed and fully updated inside the bottle**
+
+Then open **Steam D3DMetal Setup**, pick that bottle, and click **Fix Steam**.
+
+The release app already contains the R6 bridge, PerfMon files, native telemetry helper, GPU-budget probe, Steam bootstrap, shortcut helper, and macOS window helper. Release users do **not** need Terminal, Homebrew, Python, Xcode, MinGW, manual DLL copying, or a separate patch for each game.
+
 ## What it fixes
 
 **Fix Steam installs the whole compatibility stack in one pass.** There is no separate R6 step, PerfMon step, `-no-dwrite` step, registry step, or window-fix step for the user.
@@ -121,7 +135,7 @@ The frozen R6 binary must have SHA-256:
 
 Every time **Fix Steam** is clicked, the app first stops that bottle and makes a fresh transaction snapshot of every file, shortcut, registry file, and bottle setting it will touch. If any required step fails, only the changes from that click are removed.
 
-After the first successful v1.3 install, a durable restore point is also kept under:
+After the first successful v1.3.4 install, a durable restore point is also kept under:
 
 ```text
 <Bottle>/.KaiozenSteamD3DMetal/restore-baseline

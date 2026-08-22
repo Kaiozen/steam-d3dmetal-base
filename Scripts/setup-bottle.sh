@@ -1,7 +1,7 @@
 #!/bin/bash
 set -Eeuo pipefail
 
-VERSION="1.3.0"
+VERSION="1.3.4"
 BOTTLE="${1:-}"
 RESOURCE_DIR="${KAIOZEN_RESOURCE_DIR:-$(cd "$(dirname "$0")/../Resources" 2>/dev/null && pwd || true)}"
 TESTED_PREVIEW_VERSION="20260717"
@@ -390,41 +390,12 @@ rm -f "$COMPAT/telemetry.bin" "$COMPAT/telemetry.bin.tmp" "$COMPAT/portable-laun
 : > "$COMPAT/pdhshim.log"
 : > "$COMPAT/telemetry-helper.log"
 
-say_progress 0.60 "Making the overlay fix automatic"
-run_wine 20 reg add \
-  'HKCU\Software\Wine\DllOverrides' \
-  /v dxgi /t REG_SZ /d native,builtin /f ||
-  die "CrossOver could not save the bottle-wide overlay setting."
-
-run_wine 20 reg add \
-  'HKCU\Software\Wine\AppDefaults\gameoverlayui64.exe\DllOverrides' \
-  /v pdh /t REG_SZ /d native,builtin /f ||
-  die "CrossOver could not save the performance-monitor setting."
-
-# Remove obsolete per-game rules from the two development test games. New games
-# use the bottle-wide rule above and never need their executable name here.
-run_wine 10 reg delete \
-  'HKCU\Software\Wine\AppDefaults\PEAK.exe\DllOverrides' \
-  /v dxgi /f >/dev/null 2>&1 || true
-run_wine 10 reg delete \
-  'HKCU\Software\Wine\AppDefaults\Rhythm Doctor.exe\DllOverrides' \
-  /v dxgi /f >/dev/null 2>&1 || true
+say_progress 0.60 "Preparing automatic settings"
+# Registry values are written directly to this bottle's user.reg only after
+# every Wine helper has stopped. This avoids CrossOver wrapper/flush races.
 
 say_progress 0.70 "Installing normal Mac window controls"
 cp -f "$RESOURCE_DIR/bin/UniversalGameWindowFix.exe" "$WINDOWFIX"
-run_wine 20 reg add \
-  'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' \
-  /v CrossOverUniversalGameWindowFix /t REG_SZ \
-  /d 'C:\windows\UniversalGameWindowFix.exe' /f ||
-  die "CrossOver could not save the window-helper setting."
-
-if [[ "$STEAM_AUTOSTART" == "1" ]]; then
-  run_wine 20 reg add \
-    'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' \
-    /v Steam /t REG_SZ \
-    /d '"C:\Program Files (x86)\Steam\Steam D3DMetal PerfMon.exe"' /f ||
-    die "CrossOver could not keep Steam auto-start routed through the fixed launcher."
-fi
 
 say_progress 0.78 "Making copied bottles keep the fix"
 cat > "$HOOK" <<'HOOKFILE'
@@ -454,19 +425,191 @@ if [[ -x "$CXROOT/bin/cxmenu" ]]; then
 fi
 
 say_progress 0.92 "Saving the finished settings"
-# Flush Wine's registry to disk. From this point onward verification is
-# read-only and cannot hang on another Wine process.
+# Stop Wine first. From this point onward, user.reg is edited directly and no
+# Wine process is started again during this transaction.
 "$CXROOT/bin/wineserver" -k >/dev/null 2>&1 || true
 sleep 2
+
+regfile_set_value() {
+  local section="$1"
+  local name="$2"
+  local line="$3"
+  local tmp="$STATE/user.reg.tmp"
+
+  REG_SECTION="$section" REG_NAME="$name" REG_LINE="$line" \
+  /usr/bin/awk '
+    BEGIN {
+      section = ENVIRON["REG_SECTION"]
+      name = ENVIRON["REG_NAME"]
+      line = ENVIRON["REG_LINE"]
+      in_target = 0
+      found_section = 0
+      wrote_value = 0
+    }
+
+    substr($0,1,1) == "[" {
+      if (in_target && !wrote_value) {
+        print line
+        wrote_value = 1
+      }
+
+      if (index($0, section) == 1) {
+        in_target = 1
+        found_section = 1
+        wrote_value = 0
+      } else {
+        in_target = 0
+      }
+
+      print
+      next
+    }
+
+    in_target && index($0, "\"" name "\"=") == 1 {
+      if (!wrote_value) {
+        print line
+        wrote_value = 1
+      }
+      next
+    }
+
+    { print }
+
+    END {
+      if (in_target && !wrote_value)
+        print line
+
+      if (!found_section) {
+        print ""
+        print section
+        print line
+      }
+    }
+  ' "$USERREG" > "$tmp"
+
+  cat "$tmp" > "$USERREG"
+  rm -f "$tmp"
+}
+
+regfile_delete_value() {
+  local section="$1"
+  local name="$2"
+  local tmp="$STATE/user.reg.tmp"
+
+  REG_SECTION="$section" REG_NAME="$name" \
+  /usr/bin/awk '
+    BEGIN {
+      section = ENVIRON["REG_SECTION"]
+      name = ENVIRON["REG_NAME"]
+      in_target = 0
+    }
+
+    substr($0,1,1) == "[" {
+      in_target = (index($0, section) == 1)
+      print
+      next
+    }
+
+    in_target && index($0, "\"" name "\"=") == 1 {
+      next
+    }
+
+    { print }
+  ' "$USERREG" > "$tmp"
+
+  cat "$tmp" > "$USERREG"
+  rm -f "$tmp"
+}
+
+# These are the complete universal registry settings for the patch.
+regfile_set_value \
+  '[Software\\Wine\\DllOverrides]' \
+  dxgi \
+  '"dxgi"="native,builtin"'
+
+regfile_set_value \
+  '[Software\\Wine\\AppDefaults\\gameoverlayui64.exe\\DllOverrides]' \
+  pdh \
+  '"pdh"="native,builtin"'
+
+regfile_set_value \
+  '[Software\\Microsoft\\Windows\\CurrentVersion\\Run]' \
+  CrossOverUniversalGameWindowFix \
+  '"CrossOverUniversalGameWindowFix"="C:\\windows\\UniversalGameWindowFix.exe"'
+
+# Old development-only game rules are unnecessary once the bottle-wide value
+# exists. Removing them keeps duplicates generic.
+regfile_delete_value \
+  '[Software\\Wine\\AppDefaults\\PEAK.exe\\DllOverrides]' \
+  dxgi
+
+regfile_delete_value \
+  '[Software\\Wine\\AppDefaults\\Rhythm Doctor.exe\\DllOverrides]' \
+  dxgi
+
+# Preserve the user's existing Steam auto-start choice, but route it through
+# the bootstrap so -no-dwrite, PerfMon, and the window helper are never skipped.
+if [[ "$STEAM_AUTOSTART" == "1" ]]; then
+  regfile_set_value \
+    '[Software\\Microsoft\\Windows\\CurrentVersion\\Run]' \
+    Steam \
+    '"Steam"="\"C:\\Program Files (x86)\\Steam\\Steam D3DMetal PerfMon.exe\""'
+fi
 
 reg_file_has() {
   local section="$1"
   local exact_line="$2"
-  /usr/bin/awk -v section="$section" -v exact="$exact_line" '
-    index($0, section) == 1 {inside=1; next}
-    inside && /^\[/ {inside=0}
-    inside && $0 == exact {found=1}
-    END {exit found ? 0 : 1}
+
+  # CrossOver user.reg section names contain literal doubled backslashes.
+  # Passing them with awk -v interprets backslash escapes and changes the
+  # string. ENVIRON preserves the registry text byte-for-byte.
+  REG_VERIFY_SECTION="$section" REG_VERIFY_EXACT="$exact_line" \
+  /usr/bin/awk '
+    BEGIN {
+      section = ENVIRON["REG_VERIFY_SECTION"]
+      exact = ENVIRON["REG_VERIFY_EXACT"]
+      inside = 0
+      found = 0
+    }
+
+    index($0, section) == 1 {
+      inside = 1
+      next
+    }
+
+    inside && substr($0,1,1) == "[" {
+      inside = 0
+    }
+
+    inside && $0 == exact {
+      found = 1
+    }
+
+    END {
+      exit found ? 0 : 1
+    }
+  ' "$USERREG"
+}
+
+dump_reg_section() {
+  local section="$1"
+
+  REG_VERIFY_SECTION="$section" \
+  /usr/bin/awk '
+    BEGIN {
+      section = ENVIRON["REG_VERIFY_SECTION"]
+      inside = 0
+    }
+
+    index($0, section) == 1 {
+      inside = 1
+    }
+
+    inside {
+      if (substr($0,1,1) == "[" && index($0, section) != 1)
+        exit
+      print
+    }
   ' "$USERREG"
 }
 
@@ -482,12 +625,23 @@ say_progress 0.96 "Checking everything"
 [[ -x "$HOOK" ]] || die "The copy-safe helper is missing."
 [[ -f "$PROGRAMS_STEAM" ]] || die "The fixed Steam shortcut was not created."
 
-reg_file_has '[Software\\Wine\\DllOverrides]' '"dxgi"="native,builtin"' ||
+if ! reg_file_has '[Software\\Wine\\DllOverrides]' '"dxgi"="native,builtin"'; then
+  echo "Registry section seen on disk:"
+  dump_reg_section '[Software\\Wine\\DllOverrides]' || true
   die "The bottle-wide Steam game setting was not saved."
-reg_file_has '[Software\\Wine\\AppDefaults\\gameoverlayui64.exe\\DllOverrides]' '"pdh"="native,builtin"' ||
+fi
+
+if ! reg_file_has '[Software\\Wine\\AppDefaults\\gameoverlayui64.exe\\DllOverrides]' '"pdh"="native,builtin"'; then
+  echo "Registry section seen on disk:"
+  dump_reg_section '[Software\\Wine\\AppDefaults\\gameoverlayui64.exe\\DllOverrides]' || true
   die "The performance-monitor setting was not saved."
-reg_file_has '[Software\\Microsoft\\Windows\\CurrentVersion\\Run]' '"CrossOverUniversalGameWindowFix"="C:\\windows\\UniversalGameWindowFix.exe"' ||
+fi
+
+if ! reg_file_has '[Software\\Microsoft\\Windows\\CurrentVersion\\Run]' '"CrossOverUniversalGameWindowFix"="C:\\windows\\UniversalGameWindowFix.exe"'; then
+  echo "Registry section seen on disk:"
+  dump_reg_section '[Software\\Microsoft\\Windows\\CurrentVersion\\Run]' || true
   die "The window-helper setting was not saved."
+fi
 
 cat > "$STATE/installed.txt" <<EOF2
 version=$VERSION
