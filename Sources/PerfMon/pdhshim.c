@@ -75,7 +75,7 @@ static char g_luid_path[MAX_PATH * 2];
 static LONG g_paths_ready = 0;
 static uint64_t g_gpu_budget_bytes = 0;
 static uint32_t g_luid_high = 0;
-static uint32_t g_luid_low = 0;
+static uint32_t g_luid_low = 0x000003F1u;
 static LONG g_luid_ready = 0;
 
 static void init_paths(void)
@@ -461,10 +461,31 @@ static FactoryVtableHooks *get_factory_hooks(void **vtbl)
     return &g_factory_hooks[index];
 }
 
+static void remember_adapter_luid(IDXGIAdapter *adapter)
+{
+    if (!adapter)
+        return;
+
+    DXGI_ADAPTER_DESC d;
+    ZeroMemory(&d, sizeof(d));
+
+    if (SUCCEEDED(IDXGIAdapter_GetDesc(adapter, &d))) {
+        g_luid_high = (uint32_t)d.AdapterLuid.HighPart;
+        g_luid_low = (uint32_t)d.AdapterLuid.LowPart;
+        InterlockedExchange(&g_luid_ready, 1);
+    }
+}
+
 static void patch_adapter_family(IDXGIAdapter *adapter)
 {
     if (!adapter)
         return;
+
+    /*
+      Learn the LUID from the exact adapter Steam is actually using. This
+      removes the public installer's old external DXGI probe dependency.
+    */
+    remember_adapter_luid(adapter);
 
     /*
       Patch the exact adapter object returned to Steam, not a separate factory
@@ -850,24 +871,35 @@ static DWORD cpu_item_count(const TelemetrySnapshot *s)
 
 static void load_adapter_luid(void)
 {
-    if (InterlockedCompareExchange(&g_luid_ready, 1, 0) != 0)
+    if (g_luid_ready != 0)
         return;
 
+    /*
+      Backward-compatible fallback for old bottles that already have the
+      adapter-luid.txt file. New installs do not need it.
+    */
     init_paths();
 
     FILE *f = fopen(g_luid_path, "rb");
-    if (!f)
-        return;
+    if (f) {
+        unsigned int high = 0;
+        unsigned int low = 0;
 
-    unsigned int high = 0;
-    unsigned int low = 0;
+        if (fscanf(f, "%x %x", &high, &low) == 2) {
+            g_luid_high = (uint32_t)high;
+            g_luid_low = (uint32_t)low;
+        }
 
-    if (fscanf(f, "%x %x", &high, &low) == 2) {
-        g_luid_high = (uint32_t)high;
-        g_luid_low = (uint32_t)low;
+        fclose(f);
     }
 
-    fclose(f);
+    /*
+      D3DMetal's long-standing synthetic adapter LUID is 0:0x3F1. Keep that
+      as the initial instance name so Steam can enumerate GPU counters even
+      before its first DXGI EnumAdapters call. remember_adapter_luid() replaces
+      this value with the actual adapter LUID as soon as Steam exposes it.
+    */
+    InterlockedExchange(&g_luid_ready, 1);
 }
 
 static void gpu_instance_name(CounterKind kind, char *out, size_t out_size)

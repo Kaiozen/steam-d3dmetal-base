@@ -8,9 +8,12 @@ The normal path is three steps:
 2. Pick the Steam bottle.
 3. Click **Fix Steam**.
 
-The app checks the CrossOver copy first, saves a backup, applies the patch, tests the D3DMetal path again, and rolls back if the final test does not match the first one.
+The app checks CrossOver first, saves a backup, and installs the complete bottle-local fix. It no longer runs an external Wine/DXGI probe during setup, so the patch cannot sit forever at an adapter-reading step.
 
 ## What it fixes
+
+**Fix Steam installs the whole compatibility stack in one pass.** There is no separate R6 step, PerfMon step, `-no-dwrite` step, registry step, or window-fix step for the user.
+
 
 - Steam Shift+Tab overlay can use the frozen R6 D3DMetal bridge.
 - Friends, chat, and game invites use the same Steam overlay path.
@@ -37,7 +40,7 @@ The patch does **not** replace Wine, replace D3DMetal, install another graphics 
 
 ### Current normal CrossOver
 
-The current stable Mac release on August 22, 2026 is CrossOver `26.3.0`. The app accepts CrossOver 26.3.0 and newer **only when** the required D3DMetal x86-64 files are present. It then runs a before-and-after DXGI adapter test. If the test fails, the app restores the bottle automatically.
+The current stable Mac release on August 22, 2026 is CrossOver `26.3.0`. The app accepts CrossOver 26.3.0 and newer when the required x86-64 D3DMetal files are present. Unknown future builds are treated as compatible-but-unverified and the Help Report records their exact runtime details.
 
 CodeWeavers changelog: https://www.codeweavers.com/crossover/changelog
 
@@ -45,13 +48,14 @@ CodeWeavers changelog: https://www.codeweavers.com/crossover/changelog
 
 Preview builds dated `20260717` or newer can be checked automatically. The app does not trust a version number by itself. It requires:
 
+- the official app name `CrossOver Preview.app`
 - D3DMetal framework present
 - x86-64 D3DMetal `dxgi.dll` present
-- 64-bit Steam bottle DXGI
-- working D3DMetal adapter test before patching
-- the same adapter test after R6 is installed
+- a 64-bit Steam bottle DXGI
 
-If any check fails, the patch stops. If the patch had already started, the old bottle settings are restored.
+Custom or renamed CrossOver copies are never picked automatically. That prevents a modified game-specific CrossOver copy from being mistaken for the tested Preview runtime.
+
+The performance monitor no longer needs an installer-time `adapter-luid.txt`. The PDH shim starts with the known D3DMetal instance identifier and then learns the actual LUID from the exact DXGI adapter Steam enumerates inside the overlay process.
 
 Some ARM64 CrossOver Preview builds released after July 2026 do not contain D3DMetal. Those builds are blocked by design. When CodeWeavers adds the required D3DMetal path, the same compatibility checks can allow it without hard-coding a new build number.
 
@@ -74,7 +78,7 @@ https://github.com/Kaiozen/steam-d3dmetal-base/issues
 
 ## No Steam bottle yet?
 
-Click **Install Steam**. The app downloads the official Windows Steam installer from Valve and opens it with the selected CrossOver copy. Finish the normal Steam setup, then return to the app and click **Fix Steam**.
+Click **Install Steam**. The app downloads the official Windows Steam installer from Valve and opens it with the official CrossOver app. Steam's own installer and account sign-in still belong to Valve; once Steam exists in the bottle, **Fix Steam** performs the overlay, performance-monitor, launcher, D3DMetal, duplication, and macOS-window fixes automatically.
 
 Steam itself is not included in this repository.
 

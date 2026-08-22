@@ -54,10 +54,6 @@ jobs:
             Sources/Polish/polish_sources.c -lole32 -lshell32 -luuid \
             -o build/windows/polish-sources.exe
 
-          x86_64-w64-mingw32-gcc -O2 -Wall -Wextra \
-            Sources/Tools/dxgi_identity_probe.c -ldxgi -ldxguid \
-            -o build/windows/dxgi-identity-probe.exe
-
           x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -municode -mwindows \
             Sources/WindowFix/UniversalGameWindowFix.c \
             -o build/windows/UniversalGameWindowFix.exe -luser32 -lkernel32
@@ -122,7 +118,6 @@ jobs:
           cp build/windows/pdh.dll "$RES/bin/pdh.dll"
           cp build/windows/portable-bootstrap.exe "$RES/bin/portable-bootstrap.exe"
           cp build/windows/polish-sources.exe "$RES/bin/polish-sources.exe"
-          cp build/windows/dxgi-identity-probe.exe "$RES/bin/dxgi-identity-probe.exe"
           cp build/windows/UniversalGameWindowFix.exe "$RES/bin/UniversalGameWindowFix.exe"
           cp build/native/telemetry-helper "$RES/bin/telemetry-helper"
           cp build/native/gpu-budget-probe "$RES/bin/gpu-budget-probe"
@@ -186,7 +181,6 @@ jobs:
           cp build/windows/pdh.dll dist/command-line/Resources/bin/pdh.dll
           cp build/windows/portable-bootstrap.exe dist/command-line/Resources/bin/portable-bootstrap.exe
           cp build/windows/polish-sources.exe dist/command-line/Resources/bin/polish-sources.exe
-          cp build/windows/dxgi-identity-probe.exe dist/command-line/Resources/bin/dxgi-identity-probe.exe
           cp build/windows/UniversalGameWindowFix.exe dist/command-line/Resources/bin/UniversalGameWindowFix.exe
           cp build/native/telemetry-helper dist/command-line/Resources/bin/telemetry-helper
           cp build/native/gpu-budget-probe dist/command-line/Resources/bin/gpu-budget-probe

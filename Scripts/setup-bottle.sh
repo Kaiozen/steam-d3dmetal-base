@@ -1,7 +1,7 @@
 #!/bin/bash
 set -Eeuo pipefail
 
-VERSION="1.1.0"
+VERSION="1.2.0"
 BOTTLE="${1:-}"
 RESOURCE_DIR="${KAIOZEN_RESOURCE_DIR:-$(cd "$(dirname "$0")/../Resources" 2>/dev/null && pwd || true)}"
 TESTED_PREVIEW_VERSION="20260717"
@@ -74,7 +74,6 @@ for p in \
   "$RESOURCE_DIR/bin/gpu-budget-probe" \
   "$RESOURCE_DIR/bin/portable-bootstrap.exe" \
   "$RESOURCE_DIR/bin/polish-sources.exe" \
-  "$RESOURCE_DIR/bin/dxgi-identity-probe.exe" \
   "$RESOURCE_DIR/bin/UniversalGameWindowFix.exe"
 do
   [[ -e "$p" ]] || die "The installer is incomplete: $(basename "$p") is missing."
@@ -83,6 +82,10 @@ done
 CX_VERSION="$(/usr/bin/defaults read "$CXAPP/Contents/Info" CFBundleShortVersionString 2>/dev/null || true)"
 CX_BUILD="$(/usr/bin/defaults read "$CXAPP/Contents/Info" CFBundleVersion 2>/dev/null || true)"
 CX_NAME="$(basename "$CXAPP")"
+
+if [[ "$CX_NAME" != "CrossOver Preview.app" && "$CX_NAME" != "CrossOver.app" && "${KAIOZEN_ALLOW_CUSTOM_CROSSOVER:-0}" != "1" ]]; then
+  die "Use the official CrossOver Preview or CrossOver app. Custom or renamed CrossOver copies are not selected automatically."
+fi
 
 version_ge() {
   /usr/bin/awk -v a="$1" -v b="$2" 'BEGIN {
@@ -295,21 +298,12 @@ END {
 cat "$tmp_conf" > "$CONF"
 rm -f "$tmp_conf"
 
-say_progress 0.25 "Reading this Mac's graphics adapter"
-probe_out="$("$CXROOT/bin/wine" "$RESOURCE_DIR/bin/dxgi-identity-probe.exe" 2>&1 || true)"
-luid="$(printf '%s\n' "$probe_out" | sed -n 's/^LUID=//p' | tail -1)"
-[[ "$luid" =~ ^[0-9A-Fa-f]{8}[[:space:]][0-9A-Fa-f]{8}$ ]] || {
-  printf '%s\n' "$probe_out"
-  die "Could not read the D3DMetal adapter identity."
-}
-printf '%s\n' "$luid" > "$COMPAT/adapter-luid.txt"
-
-say_progress 0.32 "Measuring the GPU memory budget"
+say_progress 0.25 "Measuring this Mac's graphics memory"
 budget="$("$RESOURCE_DIR/bin/gpu-budget-probe")"
 [[ "$budget" =~ ^[0-9]+$ ]] || die "The Metal GPU memory measurement returned an invalid value."
 printf '%s\n' "$budget" > "$COMPAT/gpu-budget.txt"
 
-say_progress 0.42 "Installing the D3DMetal overlay bridge"
+say_progress 0.38 "Installing the Steam overlay fix"
 actual_r6="$(shasum -a 256 "$RESOURCE_DIR/bin/r6-dxgi.dll" | awk '{print $1}')"
 [[ "$actual_r6" == "$R6_SHA" ]] || die "The bundled R6 file failed its integrity check."
 current_sha="$(shasum -a 256 "$SYS/dxgi.dll" | awk '{print $1}')"
@@ -328,7 +322,7 @@ else
   cp -p "$RESOURCE_DIR/bin/r6-dxgi.dll" "$SYS/dxgi.dll"
 fi
 
-say_progress 0.55 "Installing Steam performance stats"
+say_progress 0.52 "Installing Steam performance stats"
 cp -f "$RESOURCE_DIR/bin/pdh.dll" "$STEAM/pdh.dll"
 cp -f "$RESOURCE_DIR/bin/telemetry-helper" "$COMPAT/telemetry-helper-portable"
 chmod +x "$COMPAT/telemetry-helper-portable"
@@ -337,7 +331,7 @@ rm -f "$COMPAT/telemetry.bin" "$COMPAT/telemetry.bin.tmp" "$COMPAT/portable-laun
 : > "$COMPAT/pdhshim.log"
 : > "$COMPAT/telemetry-helper.log"
 
-say_progress 0.64 "Making the fix apply to future games"
+say_progress 0.64 "Making the fix apply to every Steam game"
 "$CXROOT/bin/wine" reg add \
   'HKCU\Software\Wine\DllOverrides' \
   /v dxgi /t REG_SZ /d native,builtin /f >/dev/null
@@ -345,7 +339,7 @@ say_progress 0.64 "Making the fix apply to future games"
   'HKCU\Software\Wine\AppDefaults\gameoverlayui64.exe\DllOverrides' \
   /v pdh /t REG_SZ /d native,builtin /f >/dev/null
 
-say_progress 0.72 "Adding normal macOS window controls"
+say_progress 0.74 "Adding the green window button"
 cp -f "$RESOURCE_DIR/bin/UniversalGameWindowFix.exe" "$WINDOWFIX"
 "$CXROOT/bin/wine" reg add \
   'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' \
@@ -361,7 +355,7 @@ if reg_query_value 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' Steam >/
     /d '"C:\Program Files (x86)\Steam\Steam D3DMetal PerfMon.exe"' /f >/dev/null
 fi
 
-say_progress 0.80 "Making the bottle safe to duplicate"
+say_progress 0.82 "Making copies keep the fix"
 mkdir -p "$PREFIX/scripts.d"
 cat > "$PREFIX/scripts.d/90.kaiozen_steam_d3dmetal" <<'HOOK'
 #!/bin/sh
@@ -376,7 +370,7 @@ exit 0
 HOOK
 chmod +x "$PREFIX/scripts.d/90.kaiozen_steam_d3dmetal"
 
-say_progress 0.88 "Cleaning up the Steam launcher"
+say_progress 0.90 "Cleaning up the Steam launcher"
 "$CXROOT/bin/wine" "$RESOURCE_DIR/bin/polish-sources.exe"
 "$CXROOT/bin/cxmenu" --bottle "$BOTTLE" --sync --mode install >/dev/null 2>&1 || true
 
@@ -394,14 +388,6 @@ window_run="$(reg_query_value 'HKCU\Software\Microsoft\Windows\CurrentVersion\Ru
 [[ "$overlay_pdh" == "native,builtin" ]] || die "The Steam overlay performance setting was not saved."
 [[ "$window_run" == *"UniversalGameWindowFix.exe"* ]] || die "The macOS window helper was not registered."
 
-say_progress 0.97 "Testing the D3DMetal bridge"
-post_probe_out="$("$CXROOT/bin/wine" "$RESOURCE_DIR/bin/dxgi-identity-probe.exe" 2>&1 || true)"
-post_luid="$(printf '%s\n' "$post_probe_out" | sed -n 's/^LUID=//p' | tail -1)"
-if [[ ! "$post_luid" =~ ^[0-9A-Fa-f]{8}[[:space:]][0-9A-Fa-f]{8}$ || "$post_luid" != "$luid" ]]; then
-  printf '%s\n' "$post_probe_out"
-  die "The after-patch D3DMetal test did not match the before-patch test. Your old settings will be restored. Make a Help Report for this CrossOver build."
-fi
-
 cat > "$STATE/installed.txt" <<EOF2
 version=$VERSION
 installed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -411,7 +397,7 @@ crossover_version=$CX_VERSION
 crossover_build=$CX_BUILD
 support_tier=$SUPPORT_TIER
 r6_sha256=$R6_SHA
-adapter_luid=$luid
+adapter_luid=learned_by_steam_overlay
 gpu_budget_bytes=$budget
 global_dxgi=native,builtin
 steam_no_dwrite=bootstrap

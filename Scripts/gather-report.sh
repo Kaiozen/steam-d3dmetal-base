@@ -127,12 +127,12 @@ hash_or_missing() {
       "$STEAM/Steam D3DMetal PerfMon.exe" \
       "$STEAM/PerfMonCompat/telemetry-helper-portable" \
       "$STEAM/PerfMonCompat/gpu-budget.txt" \
-      "$STEAM/PerfMonCompat/adapter-luid.txt" \
       "$PREFIX/drive_c/windows/UniversalGameWindowFix.exe" \
       "$PREFIX/scripts.d/90.kaiozen_steam_d3dmetal"
     do
       [[ -e "$file" ]] && echo "FOUND: $(basename "$file")" || echo "MISSING: $(basename "$file")"
     done
+    echo "INFO: adapter LUID is learned inside the Steam overlay; no adapter-luid.txt file is required."
 
     if [[ -x "$CXROOT/bin/wine" ]]; then
       export CX_APP_BUNDLE_PATH="$CXAPP"

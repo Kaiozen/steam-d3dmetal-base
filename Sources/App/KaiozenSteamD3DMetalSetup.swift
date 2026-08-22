@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import Foundation
 
-private let appVersion = "1.1.0"
+private let appVersion = "1.2.0"
 private let testedPreviewVersion = "20260717"
 private let testedCrossOverBuild = "27.0.0.40734"
 private let firstSupportedStableVersion = "26.3.0"
@@ -43,8 +43,14 @@ struct CrossOverInstall: Identifiable, Hashable {
     let build: String
 
     var id: String { url.path }
-    var isPreview: Bool { url.lastPathComponent.localizedCaseInsensitiveContains("Preview") }
-    var isExactTestedBuild: Bool { version == testedPreviewVersion && build == testedCrossOverBuild }
+    var isOfficialPreview: Bool { url.lastPathComponent == "CrossOver Preview.app" }
+    var isOfficialStable: Bool { url.lastPathComponent == "CrossOver.app" }
+    var isOfficial: Bool { isOfficialPreview || isOfficialStable }
+    var isCustomCopy: Bool { !isOfficial }
+    var isPreview: Bool { isOfficialPreview }
+    var isExactTestedBuild: Bool {
+        isOfficialPreview && version == testedPreviewVersion && build == testedCrossOverBuild
+    }
 
     private var crossOverRoot: URL {
         url.appendingPathComponent("Contents/SharedSupport/CrossOver", isDirectory: true)
@@ -80,6 +86,7 @@ struct CrossOverInstall: Identifiable, Hashable {
     var hasD3DMetal: Bool { d3dMetalFramework != nil && x64D3DMetalDXGI != nil }
 
     var supportLevel: SupportLevel {
+        guard isOfficial else { return .blocked }
         guard hasD3DMetal else { return .blocked }
         if isExactTestedBuild { return .verified }
 
@@ -93,7 +100,11 @@ struct CrossOverInstall: Identifiable, Hashable {
         return versionIsAtLeast(version, firstSupportedStableVersion) ? .compatible : .blocked
     }
 
-    var displayName: String { isPreview ? "CrossOver Preview" : "CrossOver" }
+    var displayName: String {
+        if isOfficialPreview { return "CrossOver Preview" }
+        if isOfficialStable { return "CrossOver" }
+        return url.deletingPathExtension().lastPathComponent
+    }
 
     var detail: String {
         let value = [version, build].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -107,6 +118,7 @@ struct CrossOverInstall: Identifiable, Hashable {
         case .compatible:
             return "Ready to check. This CrossOver is newer or current."
         case .blocked:
+            if isCustomCopy { return "Use the official CrossOver Preview or CrossOver app for one-click setup." }
             if !hasD3DMetal { return "This CrossOver does not have the D3DMetal files this patch needs." }
             return "This CrossOver is too old for this patch."
         }
@@ -116,7 +128,7 @@ struct CrossOverInstall: Identifiable, Hashable {
         switch supportLevel {
         case .verified: return "Tested"
         case .compatible: return "Can check"
-        case .blocked: return "Not ready"
+        case .blocked: return isCustomCopy ? "Custom copy" : "Not ready"
         }
     }
 }
@@ -154,6 +166,7 @@ final class InstallerModel: ObservableObject {
     @Published var reportMessage = ""
 
     private var activeProcess: Process?
+    private var patchWatchdog: Task<Void, Never>?
     private var streamBuffer = ""
 
     var selectedCrossOver: CrossOverInstall? {
@@ -271,6 +284,8 @@ final class InstallerModel: ObservableObject {
             pipe.fileHandleForReading.readabilityHandler = nil
             Task { @MainActor in
                 guard let self else { return }
+                self.patchWatchdog?.cancel()
+                self.patchWatchdog = nil
                 self.activeProcess = nil
                 if process.terminationStatus == 0 {
                     self.progress = 1
@@ -286,7 +301,21 @@ final class InstallerModel: ObservableObject {
 
         do {
             try process.run()
+
+            patchWatchdog?.cancel()
+            patchWatchdog = Task { [weak self, weak process] in
+                try? await Task.sleep(nanoseconds: 120_000_000_000)
+                guard !Task.isCancelled,
+                      let self,
+                      let process,
+                      process.isRunning else { return }
+
+                self.appendLog("The setup took too long, so it was stopped safely.")
+                process.terminate()
+            }
         } catch {
+            patchWatchdog?.cancel()
+            patchWatchdog = nil
             pipe.fileHandleForReading.readabilityHandler = nil
             fail("The fix could not start. Make a Help Report and try a fresh download of this app.")
             appendLog(error.localizedDescription)
@@ -644,9 +673,11 @@ struct ContentView: View {
                 if let cx = model.selectedCrossOver, cx.supportLevel == .blocked {
                     Label(cx.supportTitle, systemImage: "exclamationmark.triangle.fill")
                         .font(.headline)
-                    Text(cx.hasD3DMetal
-                         ? "Update CrossOver, then click Check Again."
-                         : "This patch only uses D3DMetal. Pick a CrossOver copy that has D3DMetal, then click Check Again.")
+                    Text(cx.isCustomCopy
+                         ? "Open the regular CrossOver Preview or CrossOver app, then click Check Again."
+                         : (cx.hasD3DMetal
+                            ? "Update CrossOver, then click Check Again."
+                            : "This fix needs D3DMetal. Use a CrossOver version that includes D3DMetal."))
                         .foregroundStyle(.secondary)
                     Button("Make a Help Report") { model.makeSupportReport() }
                 } else if model.bottles.isEmpty {
@@ -686,7 +717,7 @@ struct ContentView: View {
                     }
 
                     if let cx = model.selectedCrossOver, cx.supportLevel == .compatible {
-                        Label("This is a newer or current CrossOver build. The app will test the D3DMetal path before it keeps any changes.", systemImage: "checkmark.shield")
+                        Label("This CrossOver has the D3DMetal files the fix needs. Your old bottle settings are saved first.", systemImage: "checkmark.shield")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
@@ -732,7 +763,7 @@ struct ContentView: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Done!").font(.headline)
-                        Text("Open Steam the normal way from CrossOver. Games you install in this Steam bottle will use the same bottle-wide fix.")
+                        Text("Open Steam the normal way from CrossOver. The overlay, performance monitor, and green window button fix are now inside this bottle.")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -774,7 +805,7 @@ struct ContentView: View {
     private var helpCard: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 10) {
-                Text("If a new CrossOver update changes something, the app stops and rolls back instead of guessing.")
+                Text("If a future CrossOver version does not work, make a Help Report. The report shows the CrossOver and patch details without copying your Steam login or game files.")
                 Text("Click Make a Help Report. Finder and GitHub will open. Drag the ZIP into the GitHub issue, then click Submit.")
                     .foregroundStyle(.secondary)
                 Button("Make a Help Report") { model.makeSupportReport() }

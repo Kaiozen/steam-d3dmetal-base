@@ -17,7 +17,7 @@ for f in "$SYS/dxgi.dll" "$SYS/dxgi_d3dmetal_real.dll"; do
 done
 echo
 echo "=== STEAM HELPERS ==="
-for f in "$STEAM/pdh.dll" "$STEAM/Steam D3DMetal PerfMon.exe" "$COMPAT/telemetry-helper-portable" "$COMPAT/gpu-budget.txt" "$COMPAT/adapter-luid.txt" "$PREFIX/drive_c/windows/UniversalGameWindowFix.exe"; do
+for f in "$STEAM/pdh.dll" "$STEAM/Steam D3DMetal PerfMon.exe" "$COMPAT/telemetry-helper-portable" "$COMPAT/gpu-budget.txt" "$PREFIX/drive_c/windows/UniversalGameWindowFix.exe"; do
   if [[ -e "$f" ]]; then echo "FOUND: $f"; else echo "MISSING: $f"; fi
 done
 echo

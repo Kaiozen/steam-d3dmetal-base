@@ -17,7 +17,8 @@ echo "Checking universal bottle settings..."
 grep -F "HKCU\\Software\\Wine\\DllOverrides" "$ROOT/Scripts/setup-bottle.sh" >/dev/null
 grep -F "/v dxgi /t REG_SZ /d native,builtin" "$ROOT/Scripts/setup-bottle.sh" >/dev/null
 grep -F "CrossOverUniversalGameWindowFix" "$ROOT/Scripts/setup-bottle.sh" >/dev/null
-grep -F "Testing the D3DMetal bridge" "$ROOT/Scripts/setup-bottle.sh" >/dev/null
+grep -F "learned_by_steam_overlay" "$ROOT/Scripts/setup-bottle.sh" >/dev/null
+grep -F "Use the official CrossOver Preview or CrossOver app" "$ROOT/Scripts/setup-bottle.sh" >/dev/null
 grep -F "MIN_STABLE_VERSION=\"26.3.0\"" "$ROOT/Scripts/setup-bottle.sh" >/dev/null
 grep -F "REPORT_PATH=" "$ROOT/Scripts/gather-report.sh" >/dev/null
 
