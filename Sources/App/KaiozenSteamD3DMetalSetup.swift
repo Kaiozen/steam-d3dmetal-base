@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import Foundation
 
-private let appVersion = "1.2.0"
+private let appVersion = "1.3.0"
 private let testedPreviewVersion = "20260717"
 private let testedCrossOverBuild = "27.0.0.40734"
 private let firstSupportedStableVersion = "26.3.0"
@@ -294,7 +294,7 @@ final class InstallerModel: ObservableObject {
                     self.appendLog("Setup finished successfully.")
                     self.refresh()
                 } else {
-                    self.fail("The fix stopped. Your old settings were put back. Make a Help Report so we can see what changed.")
+                    self.fail("The fix did not finish. No new changes from this try were kept. Make a Help Report if you want us to see the exact step.")
                 }
             }
         }
@@ -304,7 +304,7 @@ final class InstallerModel: ObservableObject {
 
             patchWatchdog?.cancel()
             patchWatchdog = Task { [weak self, weak process] in
-                try? await Task.sleep(nanoseconds: 120_000_000_000)
+                try? await Task.sleep(nanoseconds: 180_000_000_000)
                 guard !Task.isCancelled,
                       let self,
                       let process,
@@ -517,7 +517,7 @@ final class InstallerModel: ObservableObject {
         var candidates = Set<URL>()
         for folder in folders {
             let names = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
-            for name in names where name.localizedCaseInsensitiveContains("crossover") && name.hasSuffix(".app") {
+            for name in names where name == "CrossOver Preview.app" || name == "CrossOver.app" {
                 candidates.insert(folder.appendingPathComponent(name, isDirectory: true))
             }
         }
@@ -756,23 +756,30 @@ struct ContentView: View {
         switch model.state {
         case .complete:
             GroupBox {
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.title2)
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("Steam is fixed", systemImage: "checkmark.circle.fill")
+                        .font(.title2.weight(.semibold))
                         .foregroundStyle(.green)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("Done!").font(.headline)
-                        Text("Open Steam the normal way from CrossOver. The overlay, performance monitor, and green window button fix are now inside this bottle.")
-                            .foregroundStyle(.secondary)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        statusRow("Steam overlay", "Ready")
+                        statusRow("Performance monitor", "Ready")
+                        statusRow("Game windows", "Ready")
+                        statusRow("Copied bottles", "Ready")
                     }
+
+                    Text("Open Steam the normal way from CrossOver. The full fix now lives inside this bottle.")
+                        .foregroundStyle(.secondary)
                 }
             }
         case .failed(let message):
             GroupBox {
                 VStack(alignment: .leading, spacing: 10) {
-                    Label("We put your old settings back.", systemImage: "arrow.uturn.backward.circle.fill")
+                    Label("Fix did not finish", systemImage: "xmark.circle.fill")
                         .font(.headline)
+                        .foregroundStyle(.red)
+                    Text("No new changes from this try were kept.")
+                        .font(.callout.weight(.medium))
                     Text(message).foregroundStyle(.secondary)
                     Button("Make a Help Report") { model.makeSupportReport() }
                         .buttonStyle(.borderedProminent)
@@ -873,6 +880,19 @@ struct ContentView: View {
                 .accessibilityLabel(state == .blocked ? "Needs attention" : "Ready")
         }
         .padding(.vertical, 10)
+    }
+
+    private func statusRow(_ name: String, _ value: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+                .accessibilityHidden(true)
+            Text(name)
+            Spacer()
+            Text(value)
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func feature(_ text: String) -> some View {

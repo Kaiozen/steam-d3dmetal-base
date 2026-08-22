@@ -1,8 +1,7 @@
 #!/bin/bash
-set -euo pipefail
+set -Eeuo pipefail
 
 BOTTLE="${1:-}"
-RESOURCE_DIR="${KAIOZEN_RESOURCE_DIR:-$(cd "$(dirname "$0")/../Resources" 2>/dev/null && pwd || true)}"
 [[ -n "$BOTTLE" ]] || { echo "ERROR: no bottle selected"; exit 2; }
 
 find_crossover() {
@@ -26,72 +25,65 @@ STEAM="$PREFIX/drive_c/Program Files (x86)/Steam"
 COMPAT="$STEAM/PerfMonCompat"
 SYS="$PREFIX/drive_c/windows/system32"
 STATE="$PREFIX/.KaiozenSteamD3DMetal"
-BACKUP="$STATE/backup"
+BASE="$STATE/restore-baseline"
 CONF="$PREFIX/cxbottle.conf"
+USERREG="$PREFIX/user.reg"
 WINDOWFIX="$PREFIX/drive_c/windows/UniversalGameWindowFix.exe"
+HOOK="$PREFIX/scripts.d/90.kaiozen_steam_d3dmetal"
 
-[[ -f "$STATE/installed.txt" ]] || { echo "ERROR: this bottle does not have a recorded Kaiozen patch installation."; exit 1; }
+[[ -f "$STATE/installed.txt" ]] || { echo "ERROR: this bottle does not have a recorded Steam D3DMetal Setup installation."; exit 1; }
+[[ -d "$BASE" && -f "$BASE/cxbottle.conf" && -f "$BASE/user.reg" ]] || {
+  echo "ERROR: the restore snapshot is missing. Make a Help Report before changing more things."
+  exit 1
+}
 
-export COMMAND_MODE=unix2003
-export CX_APP_BUNDLE_PATH="$CXAPP"
-export CX_BOTTLE_PATH="$BOTTLES"
-export CX_ROOT="$CXROOT"
-export CX_BOTTLE="$BOTTLE"
-export WINEPREFIX="$PREFIX"
-export PATH="$CXROOT/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+STARTROOT="$PREFIX/drive_c/users/crossover/AppData/Roaming/Microsoft/Windows/Start Menu"
+PROGRAMS_STEAM="$STARTROOT/Programs/Steam/Steam.lnk"
+STARTROOT_PERF="$STARTROOT/PerfMon.lnk"
+USER_SUPPORT="$STARTROOT/Programs/Steam/Steam Support Center.url"
+COMMON_STEAM="$PREFIX/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Steam/Steam.lnk"
+COMMON_SUPPORT="$PREFIX/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Steam/Steam Support Center.url"
+USER_DESKTOP="$PREFIX/drive_c/users/crossover/Desktop/Steam.lnk"
+PUBLIC_DESKTOP="$PREFIX/drive_c/users/Public/Desktop/Steam.lnk"
 
-restore_reg_value() {
-  local tag="$1" key="$2" value="$3" present old
-  present="$(cat "$BACKUP/reg-$tag.present" 2>/dev/null || echo 0)"
-  if [[ "$present" == "1" ]]; then
-    old="$(cat "$BACKUP/reg-$tag.value")"
-    "$CXROOT/bin/wine" reg add "$key" /v "$value" /t REG_SZ /d "$old" /f >/dev/null
+restore_target() {
+  local target="$1"
+  local name="$2"
+  local present
+  present="$(cat "$BASE/$name.present" 2>/dev/null || echo 0)"
+  if [[ "$present" == "1" && -f "$BASE/files/$name" ]]; then
+    mkdir -p "$(dirname "$target")"
+    cp -p "$BASE/files/$name" "$target"
   else
-    "$CXROOT/bin/wine" reg delete "$key" /v "$value" /f >/dev/null 2>&1 || true
+    rm -f "$target"
   fi
 }
 
-echo "Restoring $BOTTLE…"
-"$CXROOT/bin/wineserver" -k 2>/dev/null || true
-pkill -f 'telemetry-helper-portable' 2>/dev/null || true
+echo "Restoring $BOTTLE..."
+"$CXROOT/bin/wineserver" -k >/dev/null 2>&1 || true
+sleep 1
 
-[[ -f "$BACKUP/system32-dxgi.dll" ]] && cp -p "$BACKUP/system32-dxgi.dll" "$SYS/dxgi.dll"
-if [[ "$(cat "$BACKUP/had-real-name" 2>/dev/null || echo 0)" == "1" && -f "$BACKUP/preexisting-dxgi_d3dmetal_real.dll" ]]; then
-  cp -p "$BACKUP/preexisting-dxgi_d3dmetal_real.dll" "$SYS/dxgi_d3dmetal_real.dll"
-else
-  rm -f "$SYS/dxgi_d3dmetal_real.dll"
-fi
+cp -p "$BASE/cxbottle.conf" "$CONF"
+cp -p "$BASE/user.reg" "$USERREG"
 
-if [[ "$(cat "$BACKUP/had-steam-pdh" 2>/dev/null || echo 0)" == "1" && -f "$BACKUP/steam-pdh.dll" ]]; then
-  cp -p "$BACKUP/steam-pdh.dll" "$STEAM/pdh.dll"
-else
-  rm -f "$STEAM/pdh.dll"
-fi
+restore_target "$SYS/dxgi.dll" system32-dxgi.dll
+restore_target "$SYS/dxgi_d3dmetal_real.dll" real-dxgi.dll
+restore_target "$STEAM/pdh.dll" steam-pdh.dll
+restore_target "$COMPAT/telemetry-helper-portable" telemetry-helper-portable
+restore_target "$COMPAT/gpu-budget.txt" gpu-budget.txt
+restore_target "$STEAM/Steam D3DMetal PerfMon.exe" portable-bootstrap.exe
+restore_target "$WINDOWFIX" windowfix.exe
+restore_target "$HOOK" lifecycle-hook
+restore_target "$PROGRAMS_STEAM" shortcut-user-programs
+restore_target "$STARTROOT_PERF" shortcut-perfmon
+restore_target "$USER_SUPPORT" shortcut-user-support
+restore_target "$COMMON_STEAM" shortcut-common-programs
+restore_target "$COMMON_SUPPORT" shortcut-common-support
+restore_target "$USER_DESKTOP" shortcut-user-desktop
+restore_target "$PUBLIC_DESKTOP" shortcut-public-desktop
 
-if [[ "$(cat "$BACKUP/had-windowfix" 2>/dev/null || echo 0)" == "1" && -f "$BACKUP/UniversalGameWindowFix.exe" ]]; then
-  cp -p "$BACKUP/UniversalGameWindowFix.exe" "$WINDOWFIX"
-else
-  rm -f "$WINDOWFIX"
-fi
-
-[[ -f "$BACKUP/cxbottle.conf" ]] && cp -p "$BACKUP/cxbottle.conf" "$CONF"
-
-restore_reg_value global-dxgi 'HKCU\Software\Wine\DllOverrides' dxgi
-restore_reg_value overlay-pdh 'HKCU\Software\Wine\AppDefaults\gameoverlayui64.exe\DllOverrides' pdh
-restore_reg_value windowfix-run 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' CrossOverUniversalGameWindowFix
-restore_reg_value steam-run 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' Steam
-
-rm -f "$STEAM/Steam D3DMetal PerfMon.exe"
-rm -f "$PREFIX/scripts.d/90.kaiozen_steam_d3dmetal"
-rm -rf "$COMPAT"
-
-if [[ -f "$RESOURCE_DIR/bin/polish-sources.exe" ]]; then
-  "$CXROOT/bin/wine" "$RESOURCE_DIR/bin/polish-sources.exe" --vanilla >/dev/null 2>&1 || true
-  "$CXROOT/bin/cxmenu" --bottle "$BOTTLE" --sync --mode install >/dev/null 2>&1 || true
-fi
-
+rm -f "$COMPAT/telemetry.bin" "$COMPAT/telemetry.bin.tmp" "$COMPAT/portable-launcher-error.txt"
 rm -f "$STATE/installed.txt"
-"$CXROOT/bin/wineserver" -k 2>/dev/null || true
 
 echo "RESTORE_RESULT=PASS"
-echo "Steam was kept. The D3DMetal patch and helper files were removed."
+echo "Steam was kept. The bottle was restored to its pre-v1.3 snapshot."

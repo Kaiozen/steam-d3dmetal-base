@@ -10,7 +10,7 @@ find_crossover() {
     printf '%s\n' "$CXAPP"
     return 0
   fi
-  local p dir
+  local p
   for p in \
     "$HOME/Applications/CrossOver Preview.app" \
     "/Applications/CrossOver Preview.app" \
@@ -19,17 +19,12 @@ find_crossover() {
   do
     [[ -x "$p/Contents/SharedSupport/CrossOver/bin/wine" ]] && { printf '%s\n' "$p"; return 0; }
   done
-  for dir in "$HOME/Applications" "/Applications"; do
-    [[ -d "$dir" ]] || continue
-    while IFS= read -r -d '' p; do
-      [[ -x "$p/Contents/SharedSupport/CrossOver/bin/wine" ]] && { printf '%s\n' "$p"; return 0; }
-    done < <(/usr/bin/find "$dir" -maxdepth 1 -type d -iname '*crossover*.app' -print0 2>/dev/null)
-  done
   return 1
 }
 
 CXAPP="$(find_crossover || true)"
 [[ -n "$CXAPP" ]] || { echo "ERROR: CrossOver was not found." >&2; exit 1; }
+
 CXROOT="$CXAPP/Contents/SharedSupport/CrossOver"
 CX_VERSION="$(/usr/bin/defaults read "$CXAPP/Contents/Info" CFBundleShortVersionString 2>/dev/null || true)"
 CX_BUILD="$(/usr/bin/defaults read "$CXAPP/Contents/Info" CFBundleVersion 2>/dev/null || true)"
@@ -54,14 +49,27 @@ hash_or_missing() {
   fi
 }
 
+print_registry_section() {
+  local file="$1"
+  local section="$2"
+  [[ -f "$file" ]] || return 0
+  /usr/bin/awk -v section="$section" '
+    index($0, section) == 1 {inside=1; print; next}
+    inside && /^\[/ {exit}
+    inside {print}
+  ' "$file"
+}
+
 {
   echo "STEAM D3DMETAL HELP REPORT"
-  echo "report_version=1"
+  echo "report_version=2"
   echo "created_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo
+
   echo "[MAC]"
   /usr/bin/sw_vers 2>/dev/null || true
   echo "machine_arch=$(uname -m)"
+
   echo
   echo "[CROSSOVER]"
   echo "name=$(basename "$CXAPP")"
@@ -73,6 +81,7 @@ hash_or_missing() {
   else
     echo "wine_launcher=MISSING"
   fi
+
   echo
   echo "[D3DMETAL]"
   FRAMEWORK="$CXROOT/lib/apple_gptk/external/D3DMetal.framework"
@@ -92,14 +101,38 @@ hash_or_missing() {
     STEAM="$PREFIX/drive_c/Program Files (x86)/Steam"
     SYS="$PREFIX/drive_c/windows/system32"
     CONF="$PREFIX/cxbottle.conf"
+    USERREG="$PREFIX/user.reg"
+    STATE="$PREFIX/.KaiozenSteamD3DMetal"
+
     echo
     echo "[STEAM BOTTLE]"
     echo "name=$BOTTLE"
     [[ -f "$STEAM/steam.exe" ]] && echo "steam=FOUND" || echo "steam=MISSING"
-    [[ -f "$PREFIX/.KaiozenSteamD3DMetal/installed.txt" ]] && {
+
+    if [[ -f "$STATE/installed.txt" ]]; then
       echo "patch_marker=FOUND"
-      /usr/bin/sed -E 's#^crossover_app=.*#crossover_app=<redacted>#' "$PREFIX/.KaiozenSteamD3DMetal/installed.txt" 2>/dev/null || true
-    } || echo "patch_marker=MISSING"
+      /usr/bin/sed -E \
+        -e 's#^crossover_app=.*#crossover_app=<redacted>#' \
+        -e 's#^transaction=.*#transaction=<redacted>#' \
+        "$STATE/installed.txt" 2>/dev/null || true
+    else
+      echo "patch_marker=MISSING"
+    fi
+
+    echo
+    echo "[LAST INSTALL]"
+    if [[ -f "$STATE/last-stage.txt" ]]; then
+      printf 'last_stage='
+      cat "$STATE/last-stage.txt" 2>/dev/null || true
+    else
+      echo "last_stage=MISSING"
+    fi
+    if [[ -f "$STATE/last-install.log" ]]; then
+      echo "last_log_tail:"
+      /usr/bin/tail -n 80 "$STATE/last-install.log" 2>/dev/null | redact || true
+    else
+      echo "last_install_log=MISSING"
+    fi
 
     echo
     echo "[BOTTLE DXGI]"
@@ -134,19 +167,11 @@ hash_or_missing() {
     done
     echo "INFO: adapter LUID is learned inside the Steam overlay; no adapter-luid.txt file is required."
 
-    if [[ -x "$CXROOT/bin/wine" ]]; then
-      export CX_APP_BUNDLE_PATH="$CXAPP"
-      export CX_BOTTLE_PATH="$BOTTLES"
-      export CX_ROOT="$CXROOT"
-      export CX_BOTTLE="$BOTTLE"
-      export WINEPREFIX="$PREFIX"
-      export PATH="$CXROOT/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-      echo
-      echo "[PATCH REGISTRY]"
-      "$CXROOT/bin/wine" reg query 'HKCU\Software\Wine\DllOverrides' /v dxgi 2>/dev/null || true
-      "$CXROOT/bin/wine" reg query 'HKCU\Software\Wine\AppDefaults\gameoverlayui64.exe\DllOverrides' /v pdh 2>/dev/null || true
-      "$CXROOT/bin/wine" reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' /v CrossOverUniversalGameWindowFix 2>/dev/null || true
-    fi
+    echo
+    echo "[PATCH REGISTRY - ON DISK]"
+    print_registry_section "$USERREG" '[Software\\Wine\\DllOverrides]'
+    print_registry_section "$USERREG" '[Software\\Wine\\AppDefaults\\gameoverlayui64.exe\\DllOverrides]'
+    print_registry_section "$USERREG" '[Software\\Microsoft\\Windows\\CurrentVersion\\Run]'
   else
     echo
     echo "[STEAM BOTTLE]"
@@ -163,9 +188,9 @@ hash_or_missing() {
 } > "$REPORT"
 
 cat > "$README" <<'TXT'
-This ZIP is made for a GitHub support issue.
+This ZIP is for a Steam D3DMetal Setup support issue.
 
-It contains only a small technical report about macOS, CrossOver, D3DMetal, the selected Steam bottle, and this patch.
+It contains a small technical report about macOS, CrossOver, D3DMetal, the selected Steam bottle, and the patcher's last install stage.
 It does not collect Steam login files, Steam userdata, browser cache, screenshots, or game files.
 
 Attach this ZIP to:

@@ -66,3 +66,14 @@ Test at least two unrelated 64-bit Steam games.
 - Pre-existing `pdh.dll` is restored if there was one.
 - Pre-existing registry values are restored instead of blindly deleted.
 - Steam remains installed and its launcher points back to Valve `steam.exe`.
+
+
+## v1.3 transaction safety
+
+- [ ] Click Fix Steam on a clean Steam bottle and reach the explicit **Steam is fixed** screen.
+- [ ] Confirm `OVERLAY=READY`, `PERFORMANCE_MONITOR=READY`, `GAME_WINDOWS=READY`, and `DUPLICATE_SAFE=READY` in the installer log.
+- [ ] Confirm the Steam shortcut targets `Steam D3DMetal PerfMon.exe`.
+- [ ] Confirm the bootstrap starts `telemetry-helper-portable`, `UniversalGameWindowFix.exe`, and `steam.exe -no-dwrite`.
+- [ ] Force one required Wine command to fail and verify only that click's changes are rolled back from the fresh transaction snapshot.
+- [ ] Confirm Help Report includes `last_stage` and the tail of `last-install.log`.
+- [ ] Confirm renamed/custom CrossOver apps are not selected automatically.

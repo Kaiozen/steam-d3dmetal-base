@@ -21,7 +21,7 @@ The app checks CrossOver first, saves a backup, and installs the complete bottle
 - Steam's Full Details view can show CPU, GPU, GPU memory, and RAM data.
 - GPU memory is measured from the Mac's own Metal working-set budget.
 - The DXGI rule is bottle-wide, so new games installed in the same Steam bottle inherit it automatically.
-- The Steam launcher is bottle-local, so a copied bottle does not depend on the old bottle name or Mac username.
+- The Steam launcher is bottle-local, so a copied bottle does not depend on the old bottle name or Mac username. The same launcher also starts the macOS window helper every time Steam starts.
 - Windowed games can get normal macOS resize and green-button behavior when the game allows it.
 - CrossOver is cleaned down to one normal Steam launcher.
 - Original files and settings are backed up before the patch changes them.
@@ -106,10 +106,9 @@ Steam starts through the bottle-local helper:
 Steam icon
     ↓
 Steam D3DMetal PerfMon.exe
-    ↓
-telemetry-helper-portable
-    ↓
-steam.exe -no-dwrite
+    ├─ telemetry-helper-portable
+    ├─ UniversalGameWindowFix.exe
+    └─ steam.exe -no-dwrite
 ```
 
 The frozen R6 binary must have SHA-256:
@@ -120,13 +119,15 @@ The frozen R6 binary must have SHA-256:
 
 ## Safety
 
-Before the first patch, the app saves the files and settings it is about to change under:
+Every time **Fix Steam** is clicked, the app first stops that bottle and makes a fresh transaction snapshot of every file, shortcut, registry file, and bottle setting it will touch. If any required step fails, only the changes from that click are removed.
+
+After the first successful v1.3 install, a durable restore point is also kept under:
 
 ```text
-<Bottle>/.KaiozenSteamD3DMetal/backup
+<Bottle>/.KaiozenSteamD3DMetal/restore-baseline
 ```
 
-If a patch step fails, the setup script rolls back automatically.
+Every CrossOver/Wine command has a hard timeout, so the GUI cannot wait forever on a helper process.
 
 Advanced also has **Restore Old Settings** for a manual restore later.
 

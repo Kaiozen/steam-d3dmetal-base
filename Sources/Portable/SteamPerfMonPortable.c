@@ -25,6 +25,12 @@ static const WCHAR kTelemetryDos[] =
 static const WCHAR kErrorLogDos[] =
     L"C:\\Program Files (x86)\\Steam\\PerfMonCompat\\portable-launcher-error.txt";
 
+static const WCHAR kWindowFixExe[] =
+    L"C:\\windows\\UniversalGameWindowFix.exe";
+
+static const WCHAR kWindowsDir[] =
+    L"C:\\windows";
+
 typedef char * (CDECL *PFN_WINE_GET_UNIX_FILE_NAME)(LPCWSTR);
 typedef LONG (WINAPI *PFN_WINE_UNIX_SPAWNVP)(char * const argv[], int wait);
 
@@ -221,6 +227,52 @@ static int ensure_helper_running(void)
     return 0;
 }
 
+static int launch_window_fix(void)
+{
+    DWORD attrs = GetFileAttributesW(kWindowFixExe);
+    if (attrs == INVALID_FILE_ATTRIBUTES ||
+        (attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+        write_error("UniversalGameWindowFix.exe missing", ERROR_FILE_NOT_FOUND);
+        return 0;
+    }
+
+    WCHAR cmdline[512];
+    _snwprintf(
+        cmdline,
+        sizeof(cmdline) / sizeof(cmdline[0]) - 1,
+        L"\"%ls\"",
+        kWindowFixExe);
+    cmdline[sizeof(cmdline) / sizeof(cmdline[0]) - 1] = 0;
+
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+
+    ZeroMemory(&si, sizeof(si));
+    ZeroMemory(&pi, sizeof(pi));
+    si.cb = sizeof(si);
+
+    BOOL ok = CreateProcessW(
+        kWindowFixExe,
+        cmdline,
+        NULL,
+        NULL,
+        FALSE,
+        CREATE_NO_WINDOW,
+        NULL,
+        kWindowsDir,
+        &si,
+        &pi);
+
+    if (!ok) {
+        write_error("CreateProcessW UniversalGameWindowFix.exe", GetLastError());
+        return 0;
+    }
+
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 1;
+}
+
 static int launch_steam(void)
 {
     WCHAR cmdline[1024];
@@ -305,11 +357,19 @@ int WINAPI wWinMain(
         return 2;
     }
 
-    if (!launch_steam()) {
+    if (!launch_window_fix()) {
         show_error(
-            L"PerfMon started, but Steam could not be launched.\n\n"
+            L"The Mac window helper could not start.\n\n"
+            L"Steam was not launched so the full fix stays together.\n\n"
             L"See PerfMonCompat\\portable-launcher-error.txt.");
         return 3;
+    }
+
+    if (!launch_steam()) {
+        show_error(
+            L"The helpers started, but Steam could not be launched.\n\n"
+            L"See PerfMonCompat\\portable-launcher-error.txt.");
+        return 4;
     }
 
     DeleteFileW(kErrorLogDos);
